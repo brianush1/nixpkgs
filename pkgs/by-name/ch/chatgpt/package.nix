@@ -170,12 +170,17 @@ let
     sourceRoot = ".";
     dontWrapGApps = true;
 
-    # Avoid detect-libc's process.report fallback, which crashes Electron's
-    # repository watcher on NixOS when /usr/bin/ldd does not exist.
+    # Patch the packed app for NixOS:
+    # - Avoid detect-libc's process.report fallback, which crashes Electron's
+    #   repository watcher on NixOS when /usr/bin/ldd does not exist.
+    # - Keep the app's copies of its bundled plugins writable, so it can update
+    #   them; see writable-store-copies.cjs.
     postPatch = ''
-      node ${./patch-ldd-path.cjs} \
+      node ${./patch-asar.cjs} \
         "$PWD/usr/lib/chatgpt/resources/app.asar" \
-        "${lib.getBin glibc}/bin/ldd"
+        "${lib.getBin glibc}/bin/ldd" \
+        ${./writable-store-copies.cjs} \
+        ${builtins.storeDir}
     '';
 
     installPhase = ''
