@@ -13,9 +13,9 @@ let
     config.allowUnfree = true;
   };
 in
-pkgs.chatgpt.override {
+pkgs."@pname@".override {
   updateOnLaunch = false;
-  chatgptSource = {
+  "@sourceArg@" = {
     inherit
       version
       url

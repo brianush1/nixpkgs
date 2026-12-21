@@ -40,13 +40,7 @@
   pango,
   systemd,
   xdg-utils,
-  path,
-  python3,
-  curl,
-  gnupg,
-  nix,
-  replaceVars,
-  symlinkJoin,
+  wrapWithAptUpdates,
   chatgptSource ? (import ./source.nix).${stdenv.hostPlatform.system},
   updateOnLaunch ? true,
 }:
@@ -215,35 +209,15 @@ let
     };
   };
 
-  launcher = replaceVars ./launch.py {
-    python = lib.getExe python3;
-    curl = lib.getExe curl;
-    bundled = linux;
-    inherit (source) version;
-    arch = if stdenv.hostPlatform.isAarch64 then "arm64" else "amd64";
-    inherit (stdenv.hostPlatform) system;
-    nixBuild = "${nix}/bin/nix-build";
-    gpgv = "${gnupg}/bin/gpgv";
-    releaseExpr = "${./release.nix}";
-    nixpkgs = "${lib.cleanSource path}";
-  };
-
-  updatingLinux = symlinkJoin {
-    inherit pname passthru;
-    inherit (source) version;
-    name = "${pname}-${source.version}";
-    inherit (linux) meta;
-    paths = [ linux ];
-    nativeBuildInputs = [ dpkg ];
-    postBuild = ''
-      # Trust only the key from the pinned, hash-verified Debian installer.
-      mkdir -p "$out/libexec"
-      dpkg-deb --ctrl-tarfile "${linux.src}" | tar -xO ./postinst \
-        | sed -n "s/^SIGNING_KEY_BASE64='\([^']*\)'$/\1/p" \
-        | base64 -d > "$out/libexec/chatgpt-keyring.gpg"
-      test -s "$out/libexec/chatgpt-keyring.gpg"
-      rm "$out/bin/chatgpt"
-      install -m755 ${launcher} "$out/bin/chatgpt"
+  updatingLinux = wrapWithAptUpdates {
+    package = linux;
+    inherit (linux) src;
+    inherit passthru;
+    displayName = "ChatGPT";
+    repo = "https://persistent.oaistatic.com/codex-app-prod/linux/deb";
+    sourceArg = "chatgptSource";
+    extractKey = ''
+      sed -n "s/^SIGNING_KEY_BASE64='\([^']*\)'$/\1/p" | base64 -d
     '';
   };
 in

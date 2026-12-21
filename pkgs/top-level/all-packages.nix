@@ -315,6 +315,8 @@ with pkgs;
 
   buildEnv = callPackage ../build-support/buildenv { }; # not actually a package
 
+  wrapWithAptUpdates = callPackage ../build-support/apt-update-on-launch { };
+
   buildFHSEnv = buildFHSEnvBubblewrap;
   buildFHSEnvBubblewrap = callPackage ../build-support/build-fhsenv-bubblewrap { };
 

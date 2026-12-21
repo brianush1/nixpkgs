@@ -6,11 +6,15 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from email.parser import Parser
 from pathlib import Path
 
 
-REPO = "https://persistent.oaistatic.com/codex-app-prod/linux/deb"
+REPO = "@repo@"
+PACKAGE = "@pname@"
+DISPLAY_NAME = "@displayName@"
+RELEASE_FILE = "@releaseFile@"
 ARCH = "@arch@"
 BUNDLED = Path("@bundled@")
 LAUNCHER = Path(__file__).resolve().parents[1]
@@ -41,21 +45,32 @@ def download(path):
     ).stdout
 
 
-def latest_release():
-    signed = download("dists/stable/InRelease")
-    release = subprocess.run(
-        [
-            "@gpgv@",
-            "--keyring",
-            str(LAUNCHER / "libexec/chatgpt-keyring.gpg"),
-            "--output",
-            "-",
-            "-",
-        ],
-        input=signed,
+def verified_release():
+    keyring = LAUNCHER / "libexec" / f"{PACKAGE}-keyring.gpg"
+    verify = ["@gpgv@", "--keyring", str(keyring)]
+    release = download(f"dists/stable/{RELEASE_FILE}")
+    if RELEASE_FILE == "Release":
+        with tempfile.NamedTemporaryFile() as signature:
+            signature.write(download("dists/stable/Release.gpg"))
+            signature.flush()
+            subprocess.run(
+                [*verify, signature.name, "-"],
+                input=release,
+                capture_output=True,
+                check=True,
+            )
+        return release.decode()
+
+    return subprocess.run(
+        [*verify, "--output", "-", "-"],
+        input=release,
         capture_output=True,
         check=True,
     ).stdout.decode()
+
+
+def latest_release():
+    release = verified_release()
     index = f"main/binary-{ARCH}/Packages"
     data = download(f"dists/stable/{index}")
     digest = hashlib.sha256(data).hexdigest()
@@ -68,33 +83,33 @@ def latest_release():
     candidates = []
     for stanza in data.decode().strip().split("\n\n"):
         package = Parser().parsestr(stanza)
-        if package["Package"] != "chatgpt" or package["Architecture"] != ARCH:
+        if package["Package"] != PACKAGE or package["Architecture"] != ARCH:
             continue
         version = package["Version"]
         if not VERSION.fullmatch(version or ""):
-            raise ValueError("unrecognized ChatGPT version")
-        filename = f"pool/main/c/chatgpt/chatgpt_{version}_{ARCH}.deb"
+            raise ValueError(f"unrecognized {DISPLAY_NAME} version")
+        filename = f"pool/main/{PACKAGE[0]}/{PACKAGE}/{PACKAGE}_{version}_{ARCH}.deb"
         if package["Filename"] != filename or not re.fullmatch(
             "[a-f0-9]{64}", package["SHA256"] or ""
         ):
-            raise ValueError("invalid ChatGPT release metadata")
+            raise ValueError(f"invalid {DISPLAY_NAME} release metadata")
         sri = "sha256-" + base64.b64encode(bytes.fromhex(package["SHA256"])).decode()
         candidates.append(
             (tuple(map(int, version.split("."))), version, f"{REPO}/{filename}", sri)
         )
     if not candidates:
-        raise ValueError("no ChatGPT release for " + ARCH)
+        raise ValueError(f"no {DISPLAY_NAME} release for {ARCH}")
     return max(candidates)
 
 
 def installed(current):
     target = current.resolve()
-    match = re.fullmatch(r"[a-z0-9]{32}-chatgpt-([0-9.]+)", target.name)
+    match = re.fullmatch(rf"[a-z0-9]{{32}}-{re.escape(PACKAGE)}-([0-9.]+)", target.name)
     if (
         target.parent == BUNDLED.parent
         and match
         and VERSION.fullmatch(match[1])
-        and (target / "bin/chatgpt").is_file()
+        and (target / "bin" / PACKAGE).is_file()
     ):
         if tuple(map(int, match[1].split("."))) >= tuple(
             map(int, "@version@".split("."))
@@ -105,7 +120,7 @@ def installed(current):
 
 def select_release():
     state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
-    state = state / "chatgpt-nix" / LAUNCHER.name
+    state = state / f"{PACKAGE}-nix" / LAUNCHER.name
     state.mkdir(mode=0o700, parents=True, exist_ok=True)
     current = state / "current"
     with (state / "update.lock").open("a") as lock:
@@ -115,7 +130,9 @@ def select_release():
         try:
             number, latest, url, sri = latest_release()
             if number > tuple(map(int, version.split("."))):
-                print(f"ChatGPT: installing {latest}", file=sys.stderr, flush=True)
+                print(
+                    f"{DISPLAY_NAME}: installing {latest}", file=sys.stderr, flush=True
+                )
                 # nix-build registers a per-user GC root after a successful build.
                 subprocess.run(
                     [
@@ -131,7 +148,7 @@ def select_release():
                         "@system@",
                         "--argstr",
                         "name",
-                        f"chatgpt_{ARCH}.deb",
+                        f"{PACKAGE}_{ARCH}.deb",
                         "--argstr",
                         "version",
                         latest,
@@ -147,7 +164,7 @@ def select_release():
                 )
                 selected, _ = installed(current)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
-            print(f"ChatGPT update skipped: {error}", file=sys.stderr)
+            print(f"{DISPLAY_NAME} update skipped: {error}", file=sys.stderr)
     return selected
 
 
@@ -155,7 +172,7 @@ if __name__ == "__main__":
     try:
         app = select_release()
     except (OSError, RuntimeError) as error:
-        print(f"ChatGPT update state unavailable: {error}", file=sys.stderr)
+        print(f"{DISPLAY_NAME} update state unavailable: {error}", file=sys.stderr)
         app = BUNDLED
-    binary = app / "bin/chatgpt"
+    binary = app / "bin" / PACKAGE
     os.execv(binary, [str(binary), *sys.argv[1:]])
